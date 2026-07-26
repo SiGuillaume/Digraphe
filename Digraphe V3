@@ -1,0 +1,197 @@
+// ======================================================================
+// DIGRAPHE 3D - DOUBLE LECTURE A 45° - V2 (UNE SEULE RANGEE)
+// ----------------------------------------------------------------------
+// Différence avec la v1 : au lieu d'intersecter les DEUX MOTS entiers
+// d'un coup (ce qui crée un bloc épais avec un effet "grille"/plusieurs
+// rangées), on construit ici une intersection LETTRE PAR LETTRE :
+//   - position 1 : lettre 1 de prenom1  x  lettre 1 de prenom2
+//   - position 2 : lettre 2 de prenom1  x  lettre 2 de prenom2
+//   - etc.
+// Chaque paire de lettres forme une "cellule" compacte, et les cellules
+// sont alignées les unes à côté des autres -> résultat en UNE SEULE
+// RANGEE, comme un mot normal.
+//
+// Vu de face          -> rangée de "blocs" sculptés
+// Vu de 3/4 GAUCHE, a "distance_focus" du centre du mot -> on lit PRENOM1
+// Vu de 3/4 DROITE, a "distance_focus" du centre du mot -> on lit PRENOM2
+//
+// CORRECTION DE PERSPECTIVE : a distance finie, seule la lettre centrale
+// est exactement a "angle" degres depuis l'oeil du spectateur. Chaque
+// lettre est donc tournee d'un angle legerement corrige (fonction de sa
+// position et de "distance_focus") pour pointer pile vers l'oeil, ou
+// qu'elle se trouve dans le mot. Regle juste "distance_focus" (mm) selon
+// la distance de lecture prevue, tout le reste s'ajuste seul.
+//
+// Gère les prénoms de longueurs différentes : les lettres en trop du
+// prénom le plus long sont affichées orientées FACE A L'AVANT (angle 0),
+// donc nettes vues de face, mais non alignées avec l'angle de lecture
+// de l'autre prénom -> pas de lettre "parasite" visible en lisant l'un
+// ou l'autre prénom en diagonale.
+// ======================================================================
+
+// ---------------------- PARAMETRES A MODIFIER ------------------------
+
+prenom1 = "LAETITIA";     // lu en vue de gauche (rotation -angle)
+prenom2 = "GUILLAUME";    // lu en vue de droite (rotation +angle)
+
+hauteur_lettre   = 40;   // hauteur du texte en mm
+police           = "Arial:style=Bold";
+espacement_lettre= 1;    // espacement interne d'une lettre (facteur text(), laisser a 1)
+
+facteur_largeur_cellule = 1.15; // largeur d'une cellule = hauteur_lettre * ce facteur
+                                 // (augmente si les lettres se chevauchent encore,
+                                 //  diminue si elles sont trop espacées)
+                                 // Repères utiles : 0.68 = collé, 0.85 = serré,
+                                 // 1.0 = espacement normal, 1.2+ = très aéré
+
+angle = 45; // angle NOMINAL de la double vue (au centre du mot). Ne pas dépasser ~60.
+
+// Distance a laquelle se tient le spectateur, mesuree depuis le CENTRE
+// du mot (en mm). Comme la piece n'est pas infiniment petite, seule la
+// lettre centrale est exactement a "angle" degres vue depuis ce point ;
+// les lettres sur les cotes ont besoin d'un angle legerement different
+// pour pointer pile vers l'oeil. Ce reglage calcule cette correction
+// automatiquement pour CHAQUE lettre.
+distance_focus = 1200; // 500 = 50 cm. Diminue si tu regardes de plus pres,
+                      // augmente si tu regardes de plus loin (au dela de
+                      // ~2000mm l'effet de la correction devient negligeable).
+
+epaisseur_socle  = 0;   // 0 = pas de socle. Sinon épaisseur (mm) d'une base plate reliant tout
+marge_socle      = 5;   // marge du socle autour de la rangée (si epaisseur_socle > 0)
+
+// Epaisseur d'extrusion pour UNE lettre isolée (cas prénom + long / court)
+epaisseur_lettre_solo = 1;
+
+// Orientation (autour de Z) des lettres orphelines (sans partenaire en face).
+// 0 = face a l'avant (recommande : lettre nette vue de face, mais non alignee
+// avec l'angle de lecture d'EMMA ni de LUCAS -> pas de "faux ajout" visible
+// depuis l'un ou l'autre cote).
+angle_lettre_solo = 39;
+
+$fn = 48;
+
+// ------------------------------------------------------------------
+// A METTRE A 1 PENDANT LE REGLAGE : affiche les 2 prénoms à plat,
+// non inclinés, pour vérifier l'orthographe et l'alignement avant
+// de lancer le rendu final (plus long à calculer)
+mode_apercu = 0;
+// ------------------------------------------------------------------
+
+
+// ---------------------- CALCULS INTERNES -----------------------------
+
+n1 = len(prenom1);
+n2 = len(prenom2);
+n  = max(n1, n2);
+
+largeur_cellule = hauteur_lettre * facteur_largeur_cellule;
+
+// Longueur d'extrusion pour une cellule à 2 lettres : doit couvrir le
+// gabarit d'une lettre tournée à 45°, avec marge de sécurité.
+// (marge augmentee un peu pour couvrir aussi les angles corriges des
+// lettres en bord de mot, legerement superieurs a "angle")
+epaisseur_extrusion_cellule = hauteur_lettre * 1.8;
+
+// ---- CORRECTION DE PERSPECTIVE ----
+// Position (dans l'espace) de l'oeil du spectateur pour chaque prenom,
+// a "distance_focus" du CENTRE du mot (x=0), le long de la direction
+// nominale a +/- angle. C'est le point fixe que chaque lettre doit
+// viser individuellement.
+oeil1_x = -distance_focus * sin(angle);   // spectateur prenom1 (gauche)
+oeil1_y = -distance_focus * cos(angle);
+oeil2_x =  distance_focus * sin(angle);   // spectateur prenom2 (droite)
+oeil2_y = -distance_focus * cos(angle);
+
+// Angle de rotation (autour de Z) a appliquer a la lettre situee en x
+// pour qu'elle pointe exactement vers l'oeil du spectateur correspondant.
+// (a x=0 -> donne exactement -angle / +angle ; s'ecarte legerement pour
+// les lettres en bord de mot)
+function theta1(x) = atan2(oeil1_x - x, -(oeil1_y));
+function theta2(x) = atan2(oeil2_x - x, -(oeil2_y));
+
+
+// ---------------------- MODULES ------------------------------------
+
+// Extrude un caractère unique : construit dans le plan XY, extrude
+// selon Z, puis bascule pour lettres verticales + profondeur selon Y.
+module lettre_extrudee(car, epaisseur) {
+    rotate([90, 0, 0])
+        linear_extrude(height = epaisseur, center = true, convexity = 10)
+            text(
+                car,
+                size    = hauteur_lettre,
+                font    = police,
+                spacing = espacement_lettre,
+                halign  = "center",
+                valign  = "center"
+            );
+}
+
+// Une cellule = une position dans la rangée.
+// c1 / c2 = caractère de prenom1 / prenom2 à cette position (ou " " si absent)
+// x = position de la cellule le long de la rangée (pour la correction de perspective)
+module cellule(c1, c2, x) {
+    a1 = (c1 != undef && c1 != " ");
+    a2 = (c2 != undef && c2 != " ");
+
+    t1 = theta1(x);
+    t2 = theta2(x);
+
+    if (a1 && a2) {
+        // Les deux prénoms ont une lettre ici -> intersection classique,
+        // avec l'angle corrige (t1/t2) propre a cette position
+        intersection() {
+            rotate([0, 0, t1]) lettre_extrudee(c1, epaisseur_extrusion_cellule);
+            rotate([0, 0, t2]) lettre_extrudee(c2, epaisseur_extrusion_cellule);
+        }
+    } else if (a1) {
+        // Seul prenom1 a une lettre ici (prenom1 plus long).
+        // Orientee face a l'avant (angle_lettre_solo) : nette vue de face,
+        // mais pas alignee avec l'angle de lecture de prenom2 -> n'apparait
+        // pas comme une lettre parasite depuis ce cote.
+        rotate([0, 0, angle_lettre_solo]) lettre_extrudee(c1, epaisseur_lettre_solo);
+    } else if (a2) {
+        // Seul prenom2 a une lettre ici (prenom2 plus long) -> meme logique
+        rotate([0, 0, angle_lettre_solo]) lettre_extrudee(c2, epaisseur_lettre_solo);
+    }
+}
+
+// Assemble toutes les cellules en une seule rangée centrée
+module rangee() {
+    for (i = [0 : n - 1]) {
+        c1 = (i < n1) ? prenom1[i] : " ";
+        c2 = (i < n2) ? prenom2[i] : " ";
+        x  = (i - (n - 1) / 2) * largeur_cellule;
+        translate([x, 0, 0])
+            cellule(c1, c2, x);
+    }
+}
+
+// Socle optionnel : relie toute la rangée, utile pour la solidité
+// (certaines cellules intersectées peuvent être fragiles) et l'impression
+module socle() {
+    if (epaisseur_socle > 0) {
+        largeur_totale = n * largeur_cellule + marge_socle * 2;
+        translate([0, 0, -hauteur_lettre/2 - epaisseur_socle/2])
+            cube([largeur_totale, hauteur_lettre * 1.1, epaisseur_socle], center = true);
+    }
+}
+
+
+// ---------------------- RENDU FINAL ---------------------------------
+
+if (mode_apercu == 1) {
+    // Vue de contrôle : les deux prénoms à plat, l'un au-dessus de l'autre,
+    // pour vérifier orthographe / taille avant le rendu final
+    color("orange") translate([0, 0,  hauteur_lettre])
+        linear_extrude(height = 2)
+            text(prenom1, size = hauteur_lettre, font = police, halign = "center", valign = "center");
+    color("cyan") translate([0, 0, -hauteur_lettre])
+        linear_extrude(height = 2)
+            text(prenom2, size = hauteur_lettre, font = police, halign = "center", valign = "center");
+} else {
+    union() {
+        rangee();
+        socle();
+    }
+}
